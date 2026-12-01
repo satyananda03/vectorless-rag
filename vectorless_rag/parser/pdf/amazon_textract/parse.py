@@ -3,10 +3,12 @@ import asyncio
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
 from .... import progress
 from ....config import settings
 from .async_job import analyze_job
+from .content_list import reconstruct_content_list, text_coverage
 from .pages import split_pdf_pages
 from .quality import check_effective_dpi
 from .textract_api import TextractPageError, analyze_page, get_client
@@ -89,3 +91,10 @@ async def parse_document_to_json(
     if failed_pages:
         raise TextractPageError(failed_pages)
     return raw_data
+
+
+async def read(pdf_path: Path, tmp: Path) -> tuple[list, list[float]]:
+    """PDF → (content list, text coverage per halaman). Crop figure ditulis di ``tmp/images``."""
+    raw = await parse_document_to_json(str(pdf_path), output_file=str(tmp / "raw_parsing_result.json"))
+    content_list = await asyncio.to_thread(reconstruct_content_list, raw)
+    return content_list, [text_coverage(page) for page in raw["pages"]]

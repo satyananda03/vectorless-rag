@@ -16,7 +16,9 @@ into them at four points:
 * ``extract_toc`` (patched in ``pageindex.flash.api`` by ``install``): Flash's own
   tree, with the parser's text in ``page_texts`` on the pages it read, so summaries
   and expand see the tables and figure descriptions. A PDF Flash cannot read (no
-  text layer, no bookmarks) gets its tree from the parser's headings.
+  text layer, no bookmarks) gets its tree from the parser's headings. Either way a
+  ``BAB <n>`` chapter is always top-level (``hoist_chapters`` /
+  ``normalize_chapters``).
 * ``_index_flash``: a document Flash refuses (no structure found) is indexed in
   standard mode from the same page texts instead of failing the submit.
 
@@ -46,6 +48,9 @@ from .config import settings
 logger = logging.getLogger(__name__)
 
 HEADING_MIN_CHARS, HEADING_MAX_CHARS = 3, 200
+# In government documents "BAB <n>" is always a top-level chapter, whatever its font.
+CHAPTER_HEADING = re.compile(r"^BAB\s+[IVXLC\d]+\b", re.I)
+CHAPTER_LABEL = re.compile(r"^BAB\s+[IVXLC\d]+\.?$", re.I)  # "BAB I" without its title (split by a parser)
 # Set to a directory to keep the parser's work files (Textract JSON, figure crops, slides).
 DEBUG_DIR_ENV = "PAGEINDEX_MM_DEBUG_DIR"
 # A figure's VLM description in the page text, closed so code can find where it ends.
@@ -189,13 +194,65 @@ def heading_items(content_list: list) -> list:
     return items
 
 
+def normalize_chapters(content_list: list) -> list:
+    """Parser headings with chapters made consistent; a copy, ``content_list`` is unchanged.
+
+    Textract and LlamaParse level a heading by its look, so ``BAB II`` can be level 1 while
+    ``BAB III`` is level 2, and LlamaParse splits ``BAB I`` from its title. A chapter label
+    is joined to the heading after it on the same page; in a document with chapters, a
+    chapter is level 1 and every other heading level 2. Other documents keep the parser's levels.
+    """
+    items = []
+    for item in content_list:
+        prev = items[-1] if items else None
+        if ("text_level" in item and prev and "text_level" in prev and prev["page_idx"] == item["page_idx"]
+                and CHAPTER_LABEL.match(prev["text"].strip())):
+            items[-1] = {**prev, "text": f"{prev['text'].strip()} {item['text'].strip()}"}
+        else:
+            items.append(item)
+    is_chapter = lambda item: "text_level" in item and CHAPTER_HEADING.match(item["text"].strip())
+    if not any(map(is_chapter, items)):
+        return items
+    return [{**item, "text_level": 1 if is_chapter(item) else 2} if "text_level" in item else item
+            for item in items]
+
+
 def build_structure(content_list: list, n_pages: int) -> list:
     """Tree ``{title, start_index, end_index, nodes}`` from the parser's headings."""
     from pageindex.utils import cover_subtree_ranges, post_processing
-    items = heading_items(content_list)
+    items = heading_items(normalize_chapters(content_list))
     if not items:
         return []
     return cover_subtree_ranges(post_processing(items, n_pages))
+
+
+def hoist_chapters(nodes: list) -> list:
+    """Flash's tree with every nested chapter (and its subtree) moved up beside its top-level ancestor.
+
+    Flash has no style cue when chapter headings share the body font, so it nests a chapter
+    under the one before it, e.g. a LAMPIRAN restarting at ``BAB I`` under ``BAB IV``.
+    """
+    top = []
+    for node in nodes:
+        lifted = _pop_chapters(node)
+        top.append(node)
+        top.extend(hoist_chapters(lifted))
+    return top
+
+
+def _pop_chapters(node: dict) -> list:
+    """Remove the chapters nested in ``node``'s subtree, in reading order; ``node`` then ends where the first begins."""
+    lifted, kept = [], []
+    for child in node.get("nodes") or []:
+        if CHAPTER_HEADING.match(child["title"].strip()):
+            lifted.append(child)
+        else:
+            lifted += _pop_chapters(child)
+            kept.append(child)
+    node["nodes"] = kept
+    if lifted:
+        node["end_index"] = max(node["start_index"], min(node["end_index"], lifted[0]["start_index"]))
+    return lifted
 
 
 # ── the extract_toc hook ──
@@ -204,8 +261,8 @@ _original_extract_toc = None
 
 
 def _extract_toc(doc_handle, *args, **kwargs):
-    """``pageindex.flash.main.extract_toc``, with the Textract parse of the document
-    being indexed (``_CURRENT``) folded in; unchanged for every other document."""
+    """``pageindex.flash.main.extract_toc`` with nested chapters hoisted (``hoist_chapters``),
+    and the parse of the document being indexed (``_CURRENT``) folded in."""
     parsed = _CURRENT.get()
     if parsed is not None and parsed.structure is not None:
         # the parser's own tree (a spreadsheet: its PDF is blank, the sheets are the tree)
@@ -214,6 +271,7 @@ def _extract_toc(doc_handle, *args, **kwargs):
                 "has_abstract_or_references_section": False,
                 "page_texts": list(parsed.plain), "toc_source": "parser"}
     result = _original_extract_toc(doc_handle, *args, **kwargs)
+    result["structure"] = hoist_chapters(result.get("structure") or [])
     if parsed is None:
         return result
     texts = result.get("page_texts")

@@ -21,7 +21,8 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "psycopg[binary]>=3.2,<4",
     "psycopg-pool>=3.2,<4",
-    "redis>=5"
+    "redis>=5",
+    "llama-cloud>=2.20",
 ]
 
 [project.optional-dependencies]

@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,6 +16,8 @@ class MultimodalSettings(BaseSettings):
     max_retries: int = Field(default=5, validation_alias="MAX_RETRIES")
     leading_context_tokens: int = Field(default=500, validation_alias="LEADING_CONTEXT_TOKENS")
     trailing_context_tokens: int = Field(default=500, validation_alias="TRAILING_CONTEXT_TOKENS")
+    parser_module: Literal["textract", "llamaparse"] = Field(default="textract", validation_alias="PARSER_MODULE")
+    llamaparse_api_key: Optional[str] = Field(default=None, validation_alias="LLAMAPARSE_API_KEY")
     textract_access_key_id: Optional[str] = Field(default=None, validation_alias="TEXTRACT_ACCESS_KEY_ID")
     textract_secret_access_key: Optional[str] = Field(default=None, validation_alias="TEXTRACT_SECRET_ACCESS_KEY")
     textract_region: Optional[str] = Field(default=None, validation_alias="TEXTRACT_REGION")

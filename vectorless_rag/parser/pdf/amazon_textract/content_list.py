@@ -162,6 +162,20 @@ def _page_items(page_data: dict, data: dict, images_dir: str) -> list:
     return items
 
 
+_TEXTUAL_TYPES = LAYOUT_TEXT_TYPES | set(FURNITURE_LAYOUT_TYPES) | {"LAYOUT_TABLE"}
+
+
+def text_coverage(raw_page: dict) -> float:
+    """Share of a page's area Textract lays out as text or table (header/footer included)."""
+    blocks = raw_page.get("Blocks") or []
+    page = next((b for b in blocks if b["BlockType"] == "PAGE"), None)
+    if page is None:
+        return 0.0
+    boxes = [b["Geometry"]["BoundingBox"] for b in get_children(page, build_block_map(blocks))
+             if b["BlockType"] in _TEXTUAL_TYPES]
+    return sum(box["Width"] * box["Height"] for box in boxes)
+
+
 def reconstruct_content_list(data: dict) -> list:
     """Format raw JSON output Textract menjadi content list.
 

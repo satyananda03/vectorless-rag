@@ -29,11 +29,13 @@ def build_table_markdown(table_block: dict, block_map: dict) -> str:
                 # Penanda Bold untuk Header Column
                 text = f"**{text}**"
             grid[r][col] = text
-    lines = []
-    lines.append("| " + " | ".join(grid[0]) + " |")
-    lines.append("|" + "|".join(["---"] * max_col) + "|")
-    for row in grid[1:]:
-        lines.append("| " + " | ".join(row) + " |")
+    return grid_to_markdown(grid)
+
+
+def grid_to_markdown(grid: list[list[str]]) -> str:
+    """Grid sel (baris pertama = header) → tabel markdown; dipakai semua parser PDF agar formatnya sama."""
+    lines = ["| " + " | ".join(grid[0]) + " |", "|" + "|".join(["---"] * len(grid[0])) + "|"]
+    lines += ["| " + " | ".join(row) + " |" for row in grid[1:]]
     return "\n".join(lines)
 
 
