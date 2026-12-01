@@ -9,7 +9,7 @@ Alur & modul:
 * ``parse``         — orkestrasi ``parse_document_to_json``, satu pintu untuk kedua mode
 * ``blocks``        — navigasi graf Block + geometri bbox
 * ``tables``        — TABLE → markdown, caption, footnote
-* ``content_list``  — ``reconstruct_content_list`` (text / image / table)
+* ``content_list``  — ``reconstruct_content_list`` (text / header / footer / image / table)
 """
 from .content_list import reconstruct_content_list
 from .parse import parse_document_to_json

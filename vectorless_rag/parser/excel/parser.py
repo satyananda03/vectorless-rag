@@ -1,3 +1,10 @@
+"""File .xlsx → content list, sheet demi sheet: PDF penggantinya satu halaman kosong per sheet.
+
+``parse_xlsx`` memberi ``page_idx`` = nama sheet; ``parse`` mengubahnya ke posisi sheet (halaman),
+membuka tiap halaman dengan header ``Sheet: <nama>`` (``citation.py`` membacanya kembali), dan
+memberi tree satu node per sheet.
+"""
+import asyncio
 import datetime as dt
 import io
 import os
@@ -13,9 +20,9 @@ from unstructured.documents.elements import Table
 from html_table_rescuer import TableParser
 from bs4 import BeautifulSoup
 
+from ..contract import SHEET_PREFIX, ParseResult
 from ..figures import is_large_image, save_for_vlm
-
-
+from ..pdf.parser import blank_pdf
 
 # ============================================================
 # 0. PARTISI PER SHEET (via file temporary), nilai seperti tampil di Excel
@@ -389,3 +396,35 @@ def parse_xlsx(path: str | Path, images_dir: str | Path) -> list[dict]:
         emit_assets_until(10**9)
 
     return output
+
+
+# ============================================================
+# 4. CONTRACT PARSER (lihat ``parser/contract.py``)
+# ============================================================
+def sheet_names(path: Path) -> list[str]:
+    workbook = load_workbook(path, read_only=True)
+    try:
+        return list(workbook.sheetnames)
+    finally:
+        workbook.close()
+
+
+def _parse(src: Path, tmp: Path) -> ParseResult:
+    names = sheet_names(src)
+    position = {name: page for page, name in enumerate(names)}
+    items = parse_xlsx(src, tmp / "images")
+    if not items:
+        raise ValueError("spreadsheet has no content. All sheets are blank.")
+    for item in items:
+        item["page_idx"] = position[item["page_idx"]]
+    headers = [{"type": "header", "text": f"{SHEET_PREFIX}{name}", "page_idx": page} for page, name in enumerate(names)]
+    structure = [{"title": name, "start_index": page, "end_index": page} for page, name in enumerate(names, 1)]
+    return ParseResult(headers + items, list(range(len(names))), structure)
+
+
+async def to_pdf(src: Path, dst: Path) -> None:
+    await asyncio.to_thread(lambda: blank_pdf(dst, len(sheet_names(src))))
+
+
+async def parse(src: Path, pdf_path: Path, tmp: Path) -> ParseResult:
+    return await asyncio.to_thread(_parse, src, tmp)

@@ -1,6 +1,5 @@
 """Raw JSON Textract → content list (text / image / table) untuk chunker."""
 import functools
-import json
 import os
 import uuid
 import warnings
@@ -25,10 +24,11 @@ LAYOUT_TEXT_TYPES = {
     "LAYOUT_KEY_VALUE",
 }
 
-IGNORED_LAYOUT_TYPES = {
-    "LAYOUT_HEADER",
-    "LAYOUT_FOOTER",
-    "LAYOUT_PAGE_NUMBER",
+# Perabot halaman → item ``header`` / ``footer`` (lihat ``parser/contract.py``).
+FURNITURE_LAYOUT_TYPES = {
+    "LAYOUT_HEADER": "header",
+    "LAYOUT_FOOTER": "footer",
+    "LAYOUT_PAGE_NUMBER": "footer",
 }
 
 HEADING_LAYOUT_LEVELS = {
@@ -145,9 +145,10 @@ def _page_items(page_data: dict, data: dict, images_dir: str) -> list:
     for block in ordered_children:
         btype = block["BlockType"]
         bbox = block["Geometry"]["BoundingBox"]
-        if btype in IGNORED_LAYOUT_TYPES:
-            continue
-        if btype in LAYOUT_TEXT_TYPES:
+        if btype in FURNITURE_LAYOUT_TYPES:
+            text = get_plain_text(block, block_map)
+            item = {"type": FURNITURE_LAYOUT_TYPES[btype], "text": text, "page_idx": page_idx} if text else None
+        elif btype in LAYOUT_TEXT_TYPES:
             item = _text_item(block, block_map, page_idx)
         elif btype == "LAYOUT_FIGURE":
             item = _figure_item(bbox, page_idx, img_w, img_h, page_image, images_dir)
@@ -161,24 +162,14 @@ def _page_items(page_data: dict, data: dict, images_dir: str) -> list:
     return items
 
 
-def reconstruct_content_list(data: dict, output_file: str = "formatted_output.json") -> list:
+def reconstruct_content_list(data: dict) -> list:
     """Format raw JSON output Textract menjadi content list.
 
     Gambar figure di-crop ke ``data["images_dir"]``; ``img_path`` masih berupa file
-    lokal. Mengunggahnya ke S3 dikerjakan ``parse_file`` untuk semua parser.
+    lokal. Mengunggahnya ke S3 dikerjakan ``router.parse_file`` untuk semua parser.
     """
     images_dir = data.get("images_dir", "")
     content_list = []
     for page_data in data.get("pages", []):
         content_list.extend(_page_items(page_data, data, images_dir))
-
-    if output_file is None:
-        if images_dir:
-            tmp_dir = os.path.dirname(images_dir)
-            output_file = os.path.join(tmp_dir, "formatted_parsing_result.json")
-    if output_file:
-        os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
-        # with open(output_file, "w", encoding="utf-8") as f:
-        #     json.dump(content_list, f, ensure_ascii=False, indent=2, default=str)
-        # print(f"[Textract] Formatted JSON disimpan ke: {output_file}")
     return content_list

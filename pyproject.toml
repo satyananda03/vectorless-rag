@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
     "pageindex @ git+https://github.com/VectifyAI/PageIndex@c11c2342877e0e42aecbc7583c9a1a22be0ad000",
     "pymupdf>=1.28.2",
+    "markdown-it-py",
     "boto3>=1.43.114",
     "pydantic-settings>=2.16.0",
     "httpx",

@@ -9,7 +9,7 @@ import pytest
 import uvloop
 
 from vectorless_rag.host_loop import host_loop, run_coroutine
-from vectorless_rag.parser.office import office_to_pdf
+from vectorless_rag.parser.offices import convert as office_to_pdf
 
 DOCUMENT: ContextVar[str] = ContextVar("document")
 

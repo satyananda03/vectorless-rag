@@ -8,7 +8,7 @@ runs a few dozen characters per page over it.
 """
 import functools
 
-from .multimodal_api import SHEET_PREFIX
+from .parser.contract import SHEET_PREFIX
 
 
 def page_citation(file_name: str, page: int, text: str) -> dict:
