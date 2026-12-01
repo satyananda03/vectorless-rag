@@ -18,7 +18,9 @@ dependencies = [
     "openpyxl",
     "beautifulsoup4",
     "python-dotenv>=1.2.4",
-    "psycopg-pool>=3.2,<4"
+    "psycopg[binary]>=3.2,<4",
+    "psycopg-pool>=3.2,<4",
+    "redis>=5"
 ]
 
 [project.optional-dependencies]

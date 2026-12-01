@@ -3,7 +3,7 @@
 The read tools already restrict every lookup to their ``doc_ids``, and ``get_page_content`` keeps only the
 pages it was asked for, so a store that honours the scope returns exactly what the tool would have kept. A
 store that ignores it (the file store) stays correct, only slower. Set by :func:`vectorless_rag.pageindex_tools`
-around each call; read by :class:`vectorless_rag.storage.postgres.PgDocStore`. A ``ContextVar``, so it follows
+around each call; read by :class:`vectorless_rag.storage.postgres.DocStore`. A ``ContextVar``, so it follows
 the call into ``asyncio.to_thread`` and never leaks to another call.
 """
 from collections.abc import Iterable

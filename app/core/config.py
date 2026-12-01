@@ -15,8 +15,6 @@ class Settings(BaseSettings):
     openai_base_url: str | None = Field(default=None, validation_alias="OPENAI_BASE_URL")
     max_retries: int = Field(default=3, validation_alias="MAX_RETRIES")
     llm_timeout: float = Field(default=120.0, validation_alias="LLM_TIMEOUT")
-    # The PageIndex library the agent's tools read.
-    pageindex_storage_path: str = Field(default=".pageindex", validation_alias="PAGEINDEX_STORAGE_PATH")
 
 
 settings = Settings()

@@ -53,9 +53,10 @@ def test_doc_ids_scope_the_tools(tmp_path):
 
 
 def test_agent_carries_the_pageindex_tools(tmp_path):
+    from pageindex.local_store import DocStore
     from app.agents.loop import build_agent
     agent = build_agent(model=FakeMessagesListChatModel(responses=[AIMessage(content="ok")]),
-                        storage_path=str(tmp_path))
+                        store=DocStore(str(tmp_path)))
     tool_names = set(agent.nodes["tools"].bound.tools_by_name)
     assert {"browse_documents", "get_document", "get_document_structure", "get_page_content"} <= tool_names
     assert "remove_document" not in tool_names

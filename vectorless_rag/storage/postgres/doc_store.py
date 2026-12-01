@@ -1,23 +1,28 @@
 """PageIndex's document store in PostgreSQL instead of JSON files on disk.
 
-``PgDocStore`` has the seven methods of ``pageindex.local_store.DocStore`` and is installed with
-``client._api._store = PgDocStore(pool, workspace)``: ``LocalAPI`` reaches storage only through
-``_store``, so indexing, the read tools and delete work unchanged. One store per workspace; a
-document's tree and pages are rows keyed by ``(workspace, id)``, and page rows by page number,
-so two workspaces never see each other's documents or names.
+``DocStore`` has the seven methods of ``pageindex.local_store.DocStore``, so it plugs into
+``MultimodalClient(store=DocStore(workspace))`` and indexing, the read tools and delete work unchanged.
+One store per workspace; a document's tree and pages are rows keyed by ``(workspace, id)``, and page
+rows by page number, so two workspaces never see each other's documents or names.
 
 Reads honour the :mod:`~vectorless_rag.storage.scope` of the current read-tool call: the document list is
 narrowed to its ``doc_ids`` and page reads to the requested pages, both by primary key.
 
-The tables are created by :func:`create_tables` (``make db-init``), not at runtime.
+Connection and schema come from ``POSTGRES_*`` in :mod:`vectorless_rag.config`. The tables are created once
+by ``python -m vectorless_rag.storage.postgres``, not at runtime.
 """
+import atexit
 import json
 from contextlib import contextmanager
+from functools import lru_cache
+from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
+from vectorless_rag.config import settings
 from vectorless_rag.storage.scope import current
 
 DDL = """
+CREATE SCHEMA IF NOT EXISTS {schema};
 CREATE TABLE IF NOT EXISTS {schema}.vectorless_documents (
     workspace  TEXT NOT NULL,
     id         TEXT NOT NULL,
@@ -38,9 +43,20 @@ CREATE TABLE IF NOT EXISTS {schema}.vectorless_pages (
 );
 """
 
-def create_tables(conn, schema: str) -> None:
-    """Idempotent DDL for the two tables."""
-    conn.execute(DDL.format(schema=schema))
+@lru_cache(maxsize=1)
+def get_pool() -> ConnectionPool:
+    """The process-wide connection pool, built on first use."""
+    conninfo = make_conninfo(host=settings.postgres_host, port=settings.postgres_port,
+                             dbname=settings.postgres_database, user=settings.postgres_user,
+                             password=settings.postgres_password)
+    pool = ConnectionPool(conninfo, open=True)
+    atexit.register(pool.close)  # else its worker threads hold up interpreter exit
+    return pool
+
+def create_tables() -> None:
+    """Idempotent DDL for the schema and its two tables."""
+    with get_pool().connection() as conn:
+        conn.execute(DDL.format(schema=settings.postgres_schema))
 
 def _clean(text: str) -> str:
     """PostgreSQL rejects NUL and lone surrogates; the file store replaced them the same way."""
@@ -56,13 +72,13 @@ def requested_pages(found: dict[int, str], last: int | None) -> list | None:
         return None
     return [{"page_index": n, "markdown": text} for n, text in sorted({last: "", **found}.items())]
 
-class PgDocStore:
-    """``DocStore`` for one workspace."""
-    def __init__(self, pool: ConnectionPool, workspace: str, schema: str = "rag"):
-        self._pool = pool
+class DocStore:
+    """Document store for one workspace."""
+    def __init__(self, workspace: str):
+        self._pool = get_pool()
         self._workspace = workspace
-        self._docs = f"{schema}.vectorless_documents"
-        self._pages = f"{schema}.vectorless_pages"
+        self._docs = f"{settings.postgres_schema}.vectorless_documents"
+        self._pages = f"{settings.postgres_schema}.vectorless_pages"
 
     @contextmanager
     def lock(self):

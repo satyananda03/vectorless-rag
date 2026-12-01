@@ -1,5 +1,6 @@
 .env
 .env*
+!.env.example
 .venv/
 .pageindex/
 __pycache__/

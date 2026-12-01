@@ -34,6 +34,17 @@ class MultimodalSettings(BaseSettings):
     unoserver_host: str = Field(default="unoserver", validation_alias="UNOSERVER_HOST")
     unoserver_port: int = Field(default=2003, validation_alias="UNOSERVER_PORT")
     office_convert_timeout: int = Field(default=120, validation_alias="OFFICE_CONVERT_TIMEOUT")
+    postgres_host: str = Field(default="localhost", validation_alias="POSTGRES_HOST")
+    postgres_port: int = Field(default=5432, validation_alias="POSTGRES_PORT")
+    postgres_database: Optional[str] = Field(default=None, validation_alias="POSTGRES_DATABASE")
+    postgres_user: Optional[str] = Field(default=None, validation_alias="POSTGRES_USER")
+    postgres_password: Optional[str] = Field(default=None, validation_alias="POSTGRES_PASSWORD")
+    postgres_schema: str = Field(default="rag", validation_alias="POSTGRES_SCHEMA")
+    redis_host: str = Field(default="localhost", validation_alias="REDIS_HOST")
+    redis_port: int = Field(default=6379, validation_alias="REDIS_PORT")
+    redis_password: Optional[str] = Field(default=None, validation_alias="REDIS_PASSWORD")
+    redis_db: int = Field(default=0, validation_alias="REDIS_DB")
+    redis_cache_ttl: int = Field(default=3600, validation_alias="REDIS_CACHE_TTL")
 
     @property
     def resolved_s3_region(self) -> Optional[str]:

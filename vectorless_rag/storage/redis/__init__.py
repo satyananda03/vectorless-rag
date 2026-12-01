@@ -1,5 +1,5 @@
 """Redis read-through cache in front of the PostgreSQL document store."""
 
-from .cache import CachedPgDocStore
+from .cache import CachedDocStore, get_redis
 
-__all__ = ["CachedPgDocStore"]
+__all__ = ["CachedDocStore", "get_redis"]

@@ -1,4 +1,4 @@
-""":class:`PgDocStore` with a Redis read-through cache of each document.
+""":class:`DocStore` with a Redis read-through cache of each document.
 
 A document never changes once saved (``LocalAPI`` saves it once; a re-index is a new document), so its rows
 are safe to cache. One Redis hash per document, ``{prefix}:{workspace}:{doc_id}``, in two field groups written
@@ -15,15 +15,18 @@ scoped to a tool's documents it is built from their cached metadata.
 Redis is only an accelerator: any Redis error falls back to Postgres, so the cache can make reads faster but
 never makes them fail. After an error Redis is skipped for :data:`RETRY_AFTER_S` seconds (a circuit breaker),
 so a Redis that is down costs one timeout, not one per read.
+
+Connection and TTL come from ``REDIS_*`` in :mod:`vectorless_rag.config`.
 """
 import json
 import logging
 import time
+from functools import lru_cache
 
-from psycopg_pool import ConnectionPool
 from redis import Redis, RedisError
 
-from vectorless_rag.storage.postgres import PgDocStore, requested_pages
+from vectorless_rag.config import settings
+from vectorless_rag.storage.postgres import DocStore, requested_pages
 from vectorless_rag.storage.scope import current
 
 logger = logging.getLogger(__name__)
@@ -45,14 +48,21 @@ def _redis(op: str, call):
         return None
 
 
-class CachedPgDocStore(PgDocStore):
-    """``DocStore`` for one workspace: Postgres as the source of truth, Redis in front of it."""
+@lru_cache(maxsize=1)
+def get_redis() -> Redis:
+    """The process-wide Redis client, built on first use."""
+    return Redis(host=settings.redis_host, port=settings.redis_port, password=settings.redis_password,
+                 db=settings.redis_db, decode_responses=True)
 
-    def __init__(self, pool: ConnectionPool, workspace: str, schema: str, redis: Redis, ttl: int, prefix: str = "vl"):
-        super().__init__(pool, workspace, schema)
-        self._redis = redis
-        self._ttl = ttl
-        self._prefix = f"{prefix}:{workspace}"
+
+class CachedDocStore(DocStore):
+    """Document store for one workspace: Postgres as the source of truth, Redis in front of it."""
+
+    def __init__(self, workspace: str):
+        super().__init__(workspace)
+        self._redis = get_redis()
+        self._ttl = settings.redis_cache_ttl
+        self._prefix = f"vl:{workspace}"
 
     def _key(self, doc_id: str) -> str:
         return f"{self._prefix}:{doc_id}"
