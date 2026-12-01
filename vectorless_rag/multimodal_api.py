@@ -2,7 +2,7 @@
 
 PageIndex itself is unchanged and imported, not copied. Every submit runs through
 upstream's ``LocalAPI.submit_document`` and ``page_index_flash``; this module plugs
-into them at three points:
+into them at four points:
 
 * ``_extract_page_texts``: the pages with a large visual region (a scanned page, a
   photo, a chart, a ruled table), and only those, are parsed by Textract. Their text
@@ -15,6 +15,8 @@ into them at three points:
   tree, with Textract's text in ``page_texts`` on the pages Textract read, so
   summaries and expand see the tables and figure descriptions. A PDF Flash cannot
   read (no text layer, no bookmarks) gets its tree from the Textract headings.
+* ``_index_flash``: a document Flash refuses (no structure found) is indexed in
+  standard mode from the same page texts instead of failing the submit.
 * ``_unique_doc_name``: every submit is indexed from a ``<uuid>.pdf`` in a work dir
   and stored under the submitted file's own name.
 
@@ -25,10 +27,10 @@ OCR words kept beside the description; a document image (a scan, a screenshot)
 stays OCR. A ``.xlsx`` is indexed like a PDF whose pages are its sheets: a blank
 page per sheet, one tree node per sheet, each page's text opened by ``Sheet: <name>``.
 """
-import asyncio
 import copy
 import logging
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -42,9 +44,14 @@ from pageindex.local_api import LocalAPI
 from pageindex.naming import sanitize_filename
 from pageindex.utils import run_off_loop
 
+from . import progress
+from .host_loop import run_coroutine
 from .config import settings
 
 logger = logging.getLogger(__name__)
+
+#: Same wording as hybrid_rag's ``multimodal`` skip.
+NO_FIGURES = "Tidak ada gambar/tabel yang perlu dibaca"
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 SPREADSHEET_EXTS = {".xlsx"}
@@ -55,6 +62,8 @@ HEADING_MIN_CHARS, HEADING_MAX_CHARS = 3, 200
 SHEET_PREFIX = "Sheet: "
 # Set to a directory to keep Textract's raw/formatted JSON and the figure crops.
 DEBUG_DIR_ENV = "PAGEINDEX_MM_DEBUG_DIR"
+# A figure's VLM description in the page text, closed so code can find where it ends.
+FIGURE_BLOCK = re.compile(r"<gambar\b[^>]*>.*?</gambar>", re.S)
 
 
 @dataclass
@@ -213,9 +222,18 @@ def _item_block(item: dict, recent_text: str = "") -> tuple[str, str] | None:
         block = "\n\n".join(p.strip() for p in parts if p and p.strip())
         return (block, block) if block else None
     if kind == "image":
-        block = f"[Gambar] {item.get('img_path', '')}\n{item.get('img_description', '')}".strip()
+        block = f'<gambar src="{item.get("img_path", "")}">\n{(item.get("img_description") or "").strip()}\n</gambar>'
         return block, block
     return None
+
+
+def page_snippet(text: str, n_chars: int) -> str:
+    """The first ``n_chars`` of a page with its figure descriptions moved to the end.
+
+    A letterhead emblem's description would otherwise fill the snippet before the title
+    under it; a page that is only figures still gets a snippet.
+    """
+    return "\n".join([FIGURE_BLOCK.sub("", text).strip(), *FIGURE_BLOCK.findall(text)])[:n_chars]
 
 
 def render_pages(content_list: list, raw_parse: dict, n_pages: int) -> tuple[list, list]:
@@ -378,6 +396,8 @@ class MultimodalLocalAPI(LocalAPI):
                                      or ext in SPREADSHEET_EXTS or _is_office_file(src)):
             # upstream's own error: no such file, or not a PDF
             return super().submit_document(file_path, mode=mode, **kwargs)
+        # Stage ids follow hybrid_rag's ingest (parse → multimodal → chunk), so the frontend reads one vocabulary.
+        progress.stage("parse")
         tmp = Path(tempfile.mkdtemp(prefix="pageindex_mm_"))
         # a fresh name per submit: two submits of one file never share a work PDF
         pdf = tmp / f"{uuid.uuid4().hex}.pdf"
@@ -416,6 +436,8 @@ class MultimodalLocalAPI(LocalAPI):
             parsed = run_off_loop(self._parse_spreadsheet, src, tmp)
         else:
             pages = textract_pages(pdf)
+            if not pages:  # every page has a text layer: no OCR, no figures to describe
+                progress.skip("multimodal", NO_FIGURES)
             image = src if src.suffix.lower() in IMAGE_EXTS else None
             parsed = run_off_loop(self._parse, pdf, tmp, pages, image, sanitize_filename(src.stem)) if pages else None
             if parsed is None:
@@ -426,11 +448,20 @@ class MultimodalLocalAPI(LocalAPI):
 
     def _index_flash(self, file_path: str):
         # runs on the thread page_index_flash (and so the hook) runs on
+        progress.stage("chunk")  # the page tree (sections + summaries) is how this index splits a document
         with self._lock:
             parsed = self._parsed.get(file_path)
         token = _CURRENT.set(parsed)
         try:
             return super()._index_flash(file_path)
+        except PageIndexAPIError as e:
+            # Flash refuses a document it finds no structure in (no headings, a flat tree of more
+            # than FLAT_TREE_MAX_NODES pages, no text layer). Standard builds the tree with the model
+            # from the same page texts, so Textract is not run again. The store still records
+            # mode "flash": upstream writes the mode the submit was called with.
+            logger.warning(f"Flash refused {file_path}, indexing in standard mode: {e}")
+            pages = list(parsed.markdown) if parsed else LocalAPI._extract_page_texts(file_path)
+            return self._index_standard(file_path, pages)
         finally:
             _CURRENT.reset(token)
 
@@ -465,15 +496,16 @@ class MultimodalLocalAPI(LocalAPI):
                 with pymupdf.open(pdf) as doc:
                     doc.select(pages)
                     doc.save(source)
-            raw = asyncio.run(parse_document_to_json(
+            raw = run_coroutine(parse_document_to_json(
                 str(source), output_file=str(tmp / "raw_parsing_result.json")))
             content_list = reconstruct_content_list(
                 raw, output_file=str(tmp / "formatted_parsing_result.json"))
             remap_pages(content_list, raw, pages)
             if image is not None and text_coverage(raw["pages"][0]) < VISUAL_TEXT_COVERAGE:
                 content_list = as_whole_image(content_list, image_for_vlm(image, tmp))
+            progress.stage("multimodal")
             host_figures(content_list, doc_name)
-            asyncio.run(describe_figures(content_list))
+            run_coroutine(describe_figures(content_list))
         except Exception as e:
             if has_text_layer(pdf):
                 logger.warning(f"[multimodal] {pdf.name}: Textract/S3/VLM gagal, "
@@ -496,8 +528,9 @@ class MultimodalLocalAPI(LocalAPI):
             sheet_names = _sheet_names(src)
             content_list = parse_xlsx(src, tmp / "images")
             remap_sheets(content_list, sheet_names)
+            progress.stage("multimodal")
             host_figures(content_list, sanitize_filename(src.stem))
-            asyncio.run(describe_figures(content_list))
+            run_coroutine(describe_figures(content_list))
         except Exception as e:
             raise PageIndexAPIError(f"Failed to submit document: could not read spreadsheet: {e}") from e
         markdown, plain = render_pages(content_list, {}, len(sheet_names))
@@ -541,7 +574,7 @@ def _office_to_pdf(src: Path, dst: Path) -> Path:
     """The PDF LibreOffice (unoserver) renders from an office file, moved to ``dst``."""
     from .parser.office.office_to_pdf import convert_office_to_pdf
     try:
-        rendered = Path(run_off_loop(asyncio.run, convert_office_to_pdf(str(src))))
+        rendered = Path(run_coroutine(convert_office_to_pdf(str(src))))
     except Exception as e:
         raise PageIndexAPIError(
             f"Failed to submit document: could not convert {src.name} to PDF: {e}") from e

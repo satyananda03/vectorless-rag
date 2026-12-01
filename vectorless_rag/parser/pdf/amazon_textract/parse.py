@@ -74,7 +74,8 @@ async def parse_document_to_json(
     os.makedirs(images_dir, exist_ok=True)
 
     if mode == "sync":
-        raw_pages = await asyncio.to_thread(_analyze_pages, get_client(), file_path, len(all_dpi), SYNC_MAX_WORKERS)
+        textract = await asyncio.to_thread(get_client)
+        raw_pages = await asyncio.to_thread(_analyze_pages, textract, file_path, len(all_dpi), SYNC_MAX_WORKERS)
     else:
         raw_pages = await analyze_job(file_path)
 

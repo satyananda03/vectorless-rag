@@ -2,6 +2,7 @@
 import logging
 import mimetypes
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
@@ -10,6 +11,11 @@ from botocore.config import Config as BotoConfig
 from ...config import settings
 
 logger = logging.getLogger(__name__)
+
+#: Key prefix for the figures of the document being submitted, set by a host that stores
+#: documents of several tenants (``S3_PREFIX/<doc_name>/img`` alone collides when two of them
+#: upload a file with the same name). Read on the submitting thread, see ``upload_figures_to_s3``.
+figure_prefix: ContextVar[str | None] = ContextVar("vectorless_figure_prefix", default=None)
 
 @lru_cache(maxsize=1)
 def get_client():
@@ -44,12 +50,14 @@ def object_url(key: str) -> str:
     return f"https://{require_bucket()}.s3.{settings.s3_region}.amazonaws.com/{quote(key)}"
 
 def figure_key(file_path: str, doc_name: str) -> str:
-    """Object key of one figure: ``S3_PREFIX/<doc_name>/img/<img_id>``, the figure as an asset of its document.
+    """Object key of one figure: ``<figure_prefix>/<img_id>``, by default ``S3_PREFIX/<doc_name>/img/<img_id>``,
+    the figure as an asset of its document.
 
     ``img_id`` is the local file's stem, already unique within a document.
     """
     path = Path(file_path)
-    return f"{settings.s3_prefix.strip('/')}/{doc_name}/img/{path.stem}{path.suffix.lower() or '.jpg'}"
+    prefix = figure_prefix.get() or f"{settings.s3_prefix.strip('/')}/{doc_name}/img"
+    return f"{prefix.rstrip('/')}/{path.stem}{path.suffix.lower() or '.jpg'}"
 
 def upload_figures_to_s3(items: list[dict], doc_name: str, max_workers: int = 5) -> None:
     """Upload every figure of ``doc_name`` in parallel and replace its ``img_path`` with the URL.
@@ -61,8 +69,7 @@ def upload_figures_to_s3(items: list[dict], doc_name: str, max_workers: int = 5)
     """
     if not items:
         return
-    def _put(path: str) -> str:
-        key = figure_key(path, doc_name)
+    def _put(path: str, key: str) -> str:
         try:
             with open(path, "rb") as fh:
                 upload_fileobj(fh, key, mimetypes.guess_type(path)[0])
@@ -71,7 +78,9 @@ def upload_figures_to_s3(items: list[dict], doc_name: str, max_workers: int = 5)
         return object_url(key)
     get_client()
     with ThreadPoolExecutor(max_workers=min(max_workers, len(items))) as pool:
-        urls = list(pool.map(_put, [item["img_path"] for item in items]))
+        # keys on this thread: worker threads do not inherit ``figure_prefix``
+        paths = [item["img_path"] for item in items]
+        urls = list(pool.map(_put, paths, [figure_key(path, doc_name) for path in paths]))
     for item, url in zip(items, urls):
         item["img_path"] = url
     logger.info(f"[S3] {len(items)} figure diupload")

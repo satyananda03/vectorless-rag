@@ -116,7 +116,7 @@ async def _run_job(pdf_bytes: bytes, n_pages: int) -> tuple[dict, list]:
     key = f"{settings.s3_prefix.strip('/')}/textract-input/{token}.pdf"
     await asyncio.to_thread(upload_fileobj, io.BytesIO(pdf_bytes), key, "application/pdf")
     try:
-        textract = get_client()
+        textract = await asyncio.to_thread(get_client)
         job_id = (await asyncio.to_thread(
             textract.start_document_analysis,
             DocumentLocation={"S3Object": {"Bucket": require_bucket(), "Name": key}},
@@ -150,4 +150,4 @@ async def analyze_job(file_path: str) -> list:
         progress.activity("Menunggu antrean Textract")
     async with slots:
         first, blocks = await _run_job(pdf_bytes, len(sizes))
-    return _raw_pages(first, blocks, sizes)
+    return await asyncio.to_thread(_raw_pages, first, blocks, sizes)

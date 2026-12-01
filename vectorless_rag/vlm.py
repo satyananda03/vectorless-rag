@@ -275,6 +275,23 @@ def _caption_text(value) -> str:
     return str(value).strip() if value else "None"
 
 
+def _figure_inputs(content_list: List[Dict[str, Any]], figures: List[int]) -> Dict[int, Dict[str, str]]:
+    """The chain's input per figure, built before any item changes, so every figure sees the same parser output."""
+    inputs = {}
+    for i in figures:
+        item = content_list[i]
+        leading, trailing = extract_leading_trailing_from_content_list(content_list, i)
+        inputs[i] = {
+            "context_block": surrounding_context_block(leading, trailing),
+            "section_path": extract_section_path_from_content_list(content_list, i) or "None",
+            "image_path": item["img_path"],
+            "captions": _caption_text(item.get("image_caption")),
+            "footnotes": _caption_text(item.get("image_footnote")),
+            "image_url": item["img_path"],
+        }
+    return inputs
+
+
 async def describe_figures(content_list: List[Dict[str, Any]]) -> None:
     """Write a VLM description into every ``image`` item (``img_description``), in place.
 
@@ -289,21 +306,9 @@ async def describe_figures(content_list: List[Dict[str, Any]]) -> None:
     if not figures:
         return
 
-    # Context before any item changes, so every figure sees the same parser output.
-    inputs = {}
-    for i in figures:
-        item = content_list[i]
-        leading, trailing = extract_leading_trailing_from_content_list(content_list, i)
-        inputs[i] = {
-            "context_block": surrounding_context_block(leading, trailing),
-            "section_path": extract_section_path_from_content_list(content_list, i) or "None",
-            "image_path": item["img_path"],
-            "captions": _caption_text(item.get("image_caption")),
-            "footnotes": _caption_text(item.get("image_footnote")),
-            "image_url": item["img_path"],
-        }
-
-    chain = image_analysis_chain()
+    # In threads: this coroutine may run on the host's event loop (see host_loop).
+    inputs = await asyncio.to_thread(_figure_inputs, content_list, figures)
+    chain = await asyncio.to_thread(image_analysis_chain)
     semaphore = asyncio.Semaphore(max(1, settings.vlm_max_async))
 
     async def _describe(i: int) -> str:
